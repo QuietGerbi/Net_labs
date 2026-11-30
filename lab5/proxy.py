@@ -7,9 +7,10 @@ import struct
 
 import config
 import dns_message
+from dns_cache import DnsCache
 import socks5
 from errors import CONNECT_IN_PROGRESS, rep_for_errno
-from session import (Session, GREETING, REQUEST, RESOLVING, CONNECTING, RELAY, CLOSING)
+from session import (Session, DnsQuery, GREETING, REQUEST, RESOLVING, CONNECTING, RELAY, CLOSING)
 from timers import Timers
 
 EV_R = selectors.EVENT_READ
@@ -18,12 +19,31 @@ EV_W = selectors.EVENT_WRITE
 _LISTEN = object()
 _DNS = object()
 
+
+_DNS_SEND_TRANSIENT = {errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR, errno.ENOBUFS, errno.ENOMEM}
+
+
+_ACCEPT_BENIGN = {errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR, errno.ECONNABORTED, errno.EPROTO}
+
+
+class _AcceptTicker:
+    __slots__ = ("timer_entry", "closed")
+
+    def __init__(self):
+        self.timer_entry = None
+        self.closed = False
+
+
 class Proxy:
     def __init__(self, port, resolver):
         self.resolver = resolver
         self.sel = selectors.DefaultSelector()
         self.timers = Timers()
-        self.pending = {}
+        self.pending = {}   
+        self.inflight = {}  
+        self.cache = DnsCache(config.DNS_CACHE_SIZE, config.DNS_CACHE_MAX_TTL)
+        self.accept_paused = False
+        self.accept_ticker = _AcceptTicker()
 
         self.lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -59,18 +79,25 @@ class Proxy:
                 try:
                     self.on_timeout(s)
                 except Exception:
-                    self.close(s)
+                    self.fail_timer_owner(s)
+
+    def fail_timer_owner(self, s):
+        if isinstance(s, DnsQuery):
+            for w in self.finish_query(s):
+                try:
+                    self.reply_error(w, socks5.REP_FAIL)
+                except Exception:
+                    self.close(w)
+        else:
+            self.close(s)
 
     def on_timeout(self, s):
-        if s.state in (GREETING, REQUEST, CLOSING):
+        if s is self.accept_ticker:
+            self.resume_accept()
+        elif isinstance(s, DnsQuery):
+            self.on_dns_timeout(s)
+        elif s.state in (GREETING, REQUEST, CLOSING):
             self.close(s)
-        elif s.state == RESOLVING:
-            if s.attempts < config.DNS_ATTEMPTS:
-                self.send_dns(s)
-            else:
-                self.pending.pop(s.dns_id, None)
-                s.dns_id = None
-                self.reply_error(s, socks5.REP_HOST)
         elif s.state == CONNECTING:
             s.last_rep = socks5.REP_HOST
             self.drop_remote(s)
@@ -80,7 +107,11 @@ class Proxy:
         for _ in range(64):
             try:
                 conn, _ = self.lsock.accept()
-            except OSError:
+            except OSError as e:
+                if e.errno in (errno.ECONNABORTED, errno.EPROTO):
+                    continue  
+                if e.errno not in _ACCEPT_BENIGN:
+                    self.pause_accept()  
                 return
             s = None
             try:
@@ -107,6 +138,23 @@ class Proxy:
                         conn.close()
                     except OSError:
                         pass
+
+    def pause_accept(self):
+        if self.accept_paused:
+            return
+        self.accept_paused = True
+        try:
+            self.sel.unregister(self.lsock)
+        except (KeyError, ValueError):
+            pass
+        self.timers.set(self.accept_ticker, config.ACCEPT_RETRY_DELAY)
+
+    def resume_accept(self):
+        if not self.accept_paused:
+            return
+        self.accept_paused = False
+        self.timers.cancel(self.accept_ticker)
+        self.sel.register(self.lsock, EV_R, _LISTEN)
 
     @staticmethod
     def client_events(s):
@@ -173,8 +221,8 @@ class Proxy:
             return
         s.closed = True
         self.timers.cancel(s)
-        if s.dns_id is not None:
-            self.pending.pop(s.dns_id, None)
+        if s.query is not None:
+            self.detach(s)
         self.drop_remote(s)
         if s.cmask:
             try:
@@ -188,15 +236,17 @@ class Proxy:
             pass
         s.c2r.clear()
         s.r2c.clear()
+        if self.accept_paused:  
+            self.resume_accept()
 
     def on_client(self, s, mask):
         if mask & EV_R:
             if s.state in (GREETING, REQUEST):
                 self.read_handshake(s)
             elif s.state in (RESOLVING, CONNECTING, RELAY):
+
+
                 self.relay_read(s, True)
-                if not s.closed and s.state in (RESOLVING, CONNECTING) and s.c_eof:
-                    self.close(s)
         if s.closed:
             return
         self.progress(s)
@@ -259,6 +309,8 @@ class Proxy:
         if s.closed:
             return
         self.timers.cancel(s)
+        if s.query is not None:
+            self.detach(s)
         self.drop_remote(s)
         s.r2c.extend(socks5.build_reply(rep))
         s.state = CLOSING
@@ -282,33 +334,90 @@ class Proxy:
         except ValueError:
             pass
         try:
-            s.qwire = dns_message.encode_name(name)
+            qwire = dns_message.encode_name(name)
         except (ValueError, UnicodeError):
             self.reply_error(s, socks5.REP_HOST)
             return
-        s.qname = name.rstrip(".").lower()
+        qname = name.rstrip(".").lower()
+        cached = self.cache.get(qname)
+        if cached:
+            s.addrs = cached
+            self.connect_next(s)
+            return
+        query = self.inflight.get(qname)
+        is_new = query is None
+        if is_new:
+            query = self.new_query(qname, qwire)
+            if query is None:
+                self.reply_error(s, socks5.REP_FAIL)
+                return
         s.state = RESOLVING
-        s.attempts = 0
+        s.query = query
+        query.waiters[s] = None
+        self.timers.cancel(s)  
+        self.update(s)
+        if is_new:
+            self.send_dns(query)
+
+    def new_query(self, qname, qwire):
         start_id = random.getrandbits(16)
         for offset in range(1 << 16):
             qid = (start_id + offset) & 0xFFFF
             if qid not in self.pending:
                 break
         else:
-            self.reply_error(s, socks5.REP_FAIL)
-            return
-        s.dns_id = qid
-        self.pending[qid] = s
-        self.update(s)
-        self.send_dns(s)
+            return None
+        query = DnsQuery(qname, qwire, qid)
+        self.pending[qid] = query
+        self.inflight[qname] = query
+        return query
 
-    def send_dns(self, s):
-        s.attempts += 1
+    def finish_query(self, q):
+        q.closed = True
+        self.timers.cancel(q)
+        self.pending.pop(q.qid, None)
+        if self.inflight.get(q.qname) is q:
+            del self.inflight[q.qname]
+        waiters = list(q.waiters)
+        q.waiters.clear()
+        for w in waiters:
+            w.query = None
+        return waiters
+
+    def detach(self, s):
+        q = s.query
+        s.query = None
+        if q is None:
+            return
+        q.waiters.pop(s, None)
+        if not q.waiters and not q.closed:
+            self.finish_query(q)
+
+    def send_dns(self, q):
         try:
-            self.dsock.sendto(dns_message.build_query(s.dns_id, s.qwire), self.resolver)
-        except OSError:
-            pass
-        self.timers.set(s, config.DNS_TIMEOUT)
+            self.dsock.sendto(dns_message.build_query(q.qid, q.qwire), self.resolver)
+        except OSError as e:
+            if e.errno in _DNS_SEND_TRANSIENT and q.send_failures < config.DNS_SEND_RETRIES:
+
+                q.send_failures += 1
+                self.timers.set(q, config.DNS_SEND_RETRY_DELAY)
+            else:
+                self.fail_query(q, socks5.REP_HOST)
+            return
+        q.attempts += 1
+        self.timers.set(q, config.DNS_TIMEOUT)
+
+    def fail_query(self, q, rep):
+        for w in self.finish_query(q):
+            self.reply_error(w, rep)
+
+    def on_dns_timeout(self, q):
+        if q.closed:
+            return
+        if q.attempts < config.DNS_ATTEMPTS:
+            self.send_dns(q)
+            return
+        self.fail_query(q, socks5.REP_HOST)
 
     def on_dns(self):
         for _ in range(256):
@@ -323,23 +432,26 @@ class Proxy:
             if addr != self.resolver or len(data) < 2:
                 continue
             (qid,) = struct.unpack("!H", data[:2])
-            s = self.pending.get(qid)
-            if s is None or s.closed or s.state != RESOLVING:
+            q = self.pending.get(qid)
+            if q is None or q.closed:
                 continue
-            try:
-                addrs = dns_message.parse_response(data, s.qname)
-                if addrs is None:
+            answer = dns_message.parse_response(data, q.qname)
+            if answer is None:
+                continue
+            waiters = self.finish_query(q)
+            if answer.addresses:
+                self.cache.put(answer)
+            for w in waiters:
+                if w.closed or w.state != RESOLVING:
                     continue
-                del self.pending[qid]
-                s.dns_id = None
-                self.timers.cancel(s)
-                if not addrs:
-                    self.reply_error(s, socks5.REP_HOST)
-                    continue
-                s.addrs = addrs
-                self.connect_next(s)
-            except Exception:
-                self.close(s)
+                try:
+                    if answer.addresses:
+                        w.addrs = list(answer.addresses)
+                        self.connect_next(w)
+                    else:
+                        self.reply_error(w, socks5.REP_HOST)
+                except Exception:
+                    self.close(w)
 
     def connect_next(self, s):
         while s.addrs:
@@ -433,7 +545,8 @@ class Proxy:
         try:
             sock.shutdown(socket.SHUT_WR)
         except OSError:
-            pass
+            return False
+        return True
 
     def progress(self, s):
         if s.closed:
@@ -447,15 +560,19 @@ class Proxy:
                 return
             if s.c_eof and not s.c2r and not s.r_shut:
                 s.r_shut = True
-                self._shutdown_wr(s.rsock)
+                if not self._shutdown_wr(s.rsock):
+                    self.close(s)
+                    return
             if s.r_eof and not s.r2c and not s.c_shut:
                 s.c_shut = True
-                self._shutdown_wr(s.csock)
+                if not self._shutdown_wr(s.csock):
+                    self.close(s)
+                    return
             if s.c_eof and s.r_eof and not s.c2r and not s.r2c:
                 self.close(s)
                 return
         elif s.state == CLOSING and not s.r2c:
-            self._shutdown_wr(s.csock)
+            self._shutdown_wr(s.csock)  
             self.close(s)
             return
         self.update(s)

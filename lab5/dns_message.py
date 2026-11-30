@@ -1,5 +1,11 @@
 import socket
 import struct
+from collections import namedtuple
+
+
+
+Answer = namedtuple("Answer", "addresses cnames a_name a_ttl")
+EMPTY_ANSWER = Answer((), (), None, 0)
 
 
 def decode_hostname(raw):
@@ -70,33 +76,62 @@ def parse_response(data, expected_name):
         if name != expected_name or qtype != 1 or qclass != 1:
             return None
         if flags & 0x000F:
-            return []
-        addresses_by_name = {}
-        cname_by_name = {}
+            return EMPTY_ANSWER
+        truncated = bool(flags & 0x0200)  
+        addresses_by_name = {}  
+        cname_by_name = {}      
         for _ in range(an):
-            owner, off = read_name(data, off)
-            rtype, rclass, _ttl, rdlen = struct.unpack("!HHIH", data[off:off + 10])
-            off += 10
-            rdata_off = off
-            rdata = data[off:off + rdlen]
-            off += rdlen
-            if rtype == 1 and rclass == 1 and rdlen == 4 and len(rdata) == 4:
-                addresses_by_name.setdefault(owner, []).append(socket.inet_ntoa(rdata))
-            elif rtype == 5 and rclass == 1:
-                target, target_end = read_name(data, rdata_off)
-                if target_end != rdata_off + rdlen:
-                    return []
-                previous = cname_by_name.setdefault(owner, target)
-                if previous != target:
-                    return []
+            try:
+                owner, off = read_name(data, off)
+                rtype, rclass, ttl, rdlen = struct.unpack("!HHIH", data[off:off + 10])
+                if ttl & 0x80000000:  
+                    ttl = 0
+                off += 10
+                rdata_off = off
+                rdata = data[off:off + rdlen]
+                if len(rdata) != rdlen:
+                    raise ValueError("record cut off")
+                off += rdlen
+                if rtype == 1 and rclass == 1 and rdlen == 4:
+                    ip = socket.inet_ntoa(rdata)
+                    cname_target = None
+                elif rtype == 5 and rclass == 1:
+                    cname_target, target_end = read_name(data, rdata_off)
+                    if target_end != rdata_off + rdlen:
+                        raise ValueError("bad cname rdata")
+                else:
+                    continue
+            except (IndexError, struct.error, ValueError):
+                if truncated:
+
+
+                    break
+                return EMPTY_ANSWER
+            if cname_target is None:
+                entry = addresses_by_name.setdefault(owner, [[], ttl])
+                entry[0].append(ip)
+                entry[1] = min(entry[1], ttl)
+            else:
+                entry = cname_by_name.setdefault(owner, [cname_target, ttl])
+                if entry[0] != cname_target:
+                    return EMPTY_ANSWER
+                entry[1] = min(entry[1], ttl)
+
+
 
         current = expected_name
         visited = set()
+        cnames = []
         while current in cname_by_name:
             if current in visited:
-                return []
+                return EMPTY_ANSWER
             visited.add(current)
-            current = cname_by_name[current]
-        return addresses_by_name.get(current, [])
+            target, ttl = cname_by_name[current]
+            cnames.append((current, target, ttl))
+            current = target
+        entry = addresses_by_name.get(current)
+        if not entry:
+            return EMPTY_ANSWER
+        return Answer(tuple(entry[0]), tuple(cnames), current, entry[1])
     except (IndexError, struct.error, ValueError):
-        return []
+        return EMPTY_ANSWER

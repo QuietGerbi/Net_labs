@@ -3,8 +3,8 @@ GREETING, REQUEST, RESOLVING, CONNECTING, RELAY, CLOSING = range(6)
 
 class Session:
     __slots__ = ("csock", "rsock", "state", "hs", "c2r", "r2c", "c_eof", "r_eof",
-                 "c_shut", "r_shut", "closed", "cmask", "rmask", "timer_gen",
-                 "port", "addrs", "qname", "qwire", "dns_id", "attempts", "last_rep")
+                 "c_shut", "r_shut", "closed", "cmask", "rmask", "timer_entry",
+                 "port", "addrs", "query", "last_rep")
 
     def __init__(self, csock):
         self.csock = csock
@@ -18,11 +18,22 @@ class Session:
         self.closed = False
         self.cmask = 0
         self.rmask = 0
-        self.timer_gen = 0
+        self.timer_entry = None
         self.port = 0
         self.addrs = []
-        self.qname = None
-        self.qwire = None
-        self.dns_id = None
-        self.attempts = 0
+        self.query = None
         self.last_rep = 0x01
+
+
+class DnsQuery:
+    __slots__ = ("qname", "qwire", "qid", "attempts", "waiters", "send_failures", "timer_entry", "closed")
+
+    def __init__(self, qname, qwire, qid):
+        self.qname = qname
+        self.qwire = qwire
+        self.qid = qid
+        self.attempts = 0
+        self.waiters = {}
+        self.send_failures = 0
+        self.timer_entry = None
+        self.closed = False
