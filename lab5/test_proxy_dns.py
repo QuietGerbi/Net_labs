@@ -7,7 +7,7 @@ import errno
 import socket
 
 from proxy import Proxy
-from session import Session, CONNECTING, RELAY
+from session import Session, CONNECTING, RELAY, RESOLVING
 from testutil import (EchoServer, EofEchoServer, FakeDns, FlakyListener, FlakyUdp, ProxyThread,
                       abort, finish_request, recv_exact, start_request, wait_until)
 
@@ -253,6 +253,20 @@ class DnsSendErrorTests(ProxyDnsTestCase):
         self.assertEqual(flaky.failed, config.DNS_SEND_RETRIES + 1)
         self.assertEqual(self.dns.count(), 0)
 
+    @mock.patch.object(config, "DNS_SEND_RETRIES", 2)
+    @mock.patch.object(config, "DNS_SEND_RETRY_DELAY", 0.05)
+    @mock.patch.object(config, "DNS_TIMEOUT", 0.15)
+    def test_send_failures_are_counted_per_attempt(self):
+
+
+        flaky = FlakyUdp(self.proxy.proxy.dsock, BlockingIOError(errno.EAGAIN, "full"),
+                         fail_if=lambda n: n % 3 != 0)
+        self.proxy.proxy.dsock = flaky
+        self.dns.mode = "silent"
+        self.assertEqual(finish_request(self.connect()), (4, b""))
+        self.assertEqual(self.dns.count(), config.DNS_ATTEMPTS)
+        self.assertGreater(flaky.failed, config.DNS_SEND_RETRIES)
+
 
 class AcceptExhaustionTests(ProxyDnsTestCase):
     @mock.patch.object(config, "ACCEPT_RETRY_DELAY", 0.1)
@@ -344,6 +358,52 @@ class ProxyUnitTests(unittest.TestCase):
         self.assertFalse(self.proxy.accept_paused)
         self.assertIn(fd, self.proxy.sel.get_map())
         self.assertIsNone(self.proxy.timers.next_timeout())
+
+    def test_resume_accept_failure_stays_paused_and_retries(self):
+        fd = self.proxy.lsock.fileno()
+        self.proxy.pause_accept()
+        with mock.patch.object(self.proxy.sel, "register", side_effect=OSError(errno.ENOMEM, "x")):
+            self.proxy.resume_accept()
+        self.assertTrue(self.proxy.accept_paused)  
+        self.assertNotIn(fd, self.proxy.sel.get_map())
+        self.assertIsNotNone(self.proxy.timers.next_timeout())  
+        self.proxy.resume_accept()  
+        self.assertFalse(self.proxy.accept_paused)
+        self.assertIn(fd, self.proxy.sel.get_map())
+        self.assertIsNone(self.proxy.timers.next_timeout())
+
+    def test_accept_ticker_error_does_not_crash_proxy(self):
+        self.proxy.pause_accept()
+        ticker = self.proxy.accept_ticker
+        self.proxy.timers.set(ticker, 0)
+        with mock.patch.object(self.proxy, "resume_accept", side_effect=RuntimeError("boom")):
+            self.proxy.run_timers()  
+        self.assertTrue(self.proxy.accept_paused)
+        self.assertIsNotNone(ticker.timer_entry)  
+
+    def test_fail_query_isolates_errors_between_waiters(self):
+        query = self.proxy.new_query("x.test", b"")
+        sessions = []
+        for _ in range(3):
+            _, ps = self.pair()
+            s = Session(ps)
+            s.state = RESOLVING
+            s.query = query
+            query.waiters[s] = None
+            sessions.append(s)
+        replied = []
+
+        def reply_error(s, rep):
+            if s is sessions[0]:
+                raise RuntimeError("boom")
+            replied.append((s, rep))
+
+        with mock.patch.object(self.proxy, "reply_error", side_effect=reply_error):
+            self.proxy.fail_query(query, 4)
+        self.assertEqual([s for s, _ in replied], sessions[1:])  
+        self.assertTrue(sessions[0].closed)  
+        self.assertEqual(self.proxy.inflight, {})
+        self.assertEqual(self.proxy.pending, {})
 
 
 if __name__ == "__main__":

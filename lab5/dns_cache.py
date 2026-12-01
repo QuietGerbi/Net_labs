@@ -3,10 +3,12 @@ from collections import OrderedDict
 
 _A = 1
 _CNAME = 5
+_OTHER = {_A: _CNAME, _CNAME: _A}
 MAX_CHAIN = 16
 
 
 class DnsCache:
+
     def __init__(self, max_entries, max_ttl, clock=time.monotonic):
         self.max_entries = max_entries
         self.max_ttl = max_ttl
@@ -18,6 +20,9 @@ class DnsCache:
 
     def _store(self, rtype, name, value, ttl, now):
         key = (rtype, name)
+
+
+        self._items.pop((_OTHER[rtype], name), None)
         ttl = min(ttl, self.max_ttl)
         if ttl <= 0:
             self._items.pop(key, None)  

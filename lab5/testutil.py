@@ -42,7 +42,6 @@ def recv_exact(sock, n):
 
 
 class FakeDns:
-
     def __init__(self, mode="answer", ip="127.0.0.1"):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -139,7 +138,6 @@ class EchoServer:
 
 
 class ProxyThread:
-
     def __init__(self, resolver):
         self.proxy = Proxy(0, resolver)
         self.port = self.proxy.lsock.getsockname()[1]
@@ -215,14 +213,21 @@ class EofEchoServer:
 
 class FlakyUdp:
 
-    def __init__(self, real, error, times=None):
+    def __init__(self, real, error, times=None, fail_if=None):
         self._real = real
         self._error = error
         self._times = times
+        self._fail_if = fail_if  
+        self.calls = 0
         self.failed = 0
 
     def sendto(self, *args):
-        if self._times is None or self.failed < self._times:
+        self.calls += 1
+        if self._fail_if is not None:
+            fail = self._fail_if(self.calls)
+        else:
+            fail = self._times is None or self.failed < self._times
+        if fail:
             self.failed += 1
             raise self._error
         return self._real.sendto(*args)

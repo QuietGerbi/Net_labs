@@ -110,6 +110,23 @@ class CacheTests(unittest.TestCase):
         off.put(Answer(("1.1.1.1",), (), "a.com", 100))
         self.assertIsNone(off.get("a.com"))
 
+    def test_a_replaced_by_cname_drops_stale_address(self):
+        self.cache.put(Answer(("9.9.9.9",), (), "x.com", 1000))  
+        self.cache.put(Answer(("1.1.1.1",), (("x.com", "t.net", 10),), "t.net", 1000))
+        self.assertEqual(self.cache.get("x.com"), ["1.1.1.1"])
+        self.clock.t += 11  
+        self.assertIsNone(self.cache.get("x.com"))
+
+    def test_cname_replaced_by_a_drops_stale_chain(self):
+        self.cache.put(Answer(("1.1.1.1",), (("x.com", "t.net", 1000),), "t.net", 1000))
+        self.cache.put(Answer(("2.2.2.2",), (), "x.com", 1000))  
+        self.assertEqual(self.cache.get("x.com"), ["2.2.2.2"])  
+
+    def test_uncacheable_new_type_still_drops_old_one(self):
+        self.cache.put(Answer(("9.9.9.9",), (), "x.com", 1000))
+        self.cache.put(Answer(("1.1.1.1",), (("x.com", "t.net", 0),), "t.net", 1000))  
+        self.assertIsNone(self.cache.get("x.com"))
+
 
 if __name__ == "__main__":
     unittest.main()

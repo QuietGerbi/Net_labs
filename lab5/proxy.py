@@ -75,19 +75,22 @@ class Proxy:
                             self.on_remote(s, mask)
                     except Exception:
                         self.close(s)
-            for s in self.timers.pop_expired():
-                try:
-                    self.on_timeout(s)
-                except Exception:
-                    self.fail_timer_owner(s)
+            self.run_timers()
+
+    def run_timers(self):
+        for s in self.timers.pop_expired():
+            try:
+                self.on_timeout(s)
+            except Exception:
+                self.fail_timer_owner(s)
 
     def fail_timer_owner(self, s):
-        if isinstance(s, DnsQuery):
-            for w in self.finish_query(s):
-                try:
-                    self.reply_error(w, socks5.REP_FAIL)
-                except Exception:
-                    self.close(w)
+        if s is self.accept_ticker:
+
+
+            self.timers.set(s, config.ACCEPT_RETRY_DELAY)
+        elif isinstance(s, DnsQuery):
+            self.fail_query(s, socks5.REP_FAIL)
         else:
             self.close(s)
 
@@ -145,16 +148,23 @@ class Proxy:
         self.accept_paused = True
         try:
             self.sel.unregister(self.lsock)
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, OSError):
             pass
         self.timers.set(self.accept_ticker, config.ACCEPT_RETRY_DELAY)
 
     def resume_accept(self):
         if not self.accept_paused:
             return
+        try:
+            self.sel.register(self.lsock, EV_R, _LISTEN)
+        except KeyError:
+            pass  
+        except (OSError, ValueError):
+
+            self.timers.set(self.accept_ticker, config.ACCEPT_RETRY_DELAY)
+            return
         self.accept_paused = False
         self.timers.cancel(self.accept_ticker)
-        self.sel.register(self.lsock, EV_R, _LISTEN)
 
     @staticmethod
     def client_events(s):
@@ -405,11 +415,15 @@ class Proxy:
                 self.fail_query(q, socks5.REP_HOST)
             return
         q.attempts += 1
+        q.send_failures = 0  
         self.timers.set(q, config.DNS_TIMEOUT)
 
     def fail_query(self, q, rep):
         for w in self.finish_query(q):
-            self.reply_error(w, rep)
+            try:
+                self.reply_error(w, rep)
+            except Exception:
+                self.close(w)  
 
     def on_dns_timeout(self, q):
         if q.closed:
