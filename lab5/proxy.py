@@ -10,7 +10,7 @@ import dns_message
 from dns_cache import DnsCache
 import socks5
 from errors import CONNECT_IN_PROGRESS, rep_for_errno
-from session import (Session, DnsQuery, GREETING, REQUEST, RESOLVING, CONNECTING, RELAY, CLOSING)
+from session import (Session, DnsQuery, GREETING, AUTH, REQUEST, RESOLVING, CONNECTING, RELAY, CLOSING)
 from timers import Timers
 
 EV_R = selectors.EVENT_READ
@@ -35,8 +35,9 @@ class _AcceptTicker:
 
 
 class Proxy:
-    def __init__(self, port, resolver):
+    def __init__(self, port, resolver, credentials=None):
         self.resolver = resolver
+        self.credentials = credentials  
         self.sel = selectors.DefaultSelector()
         self.timers = Timers()
         self.pending = {}   
@@ -99,7 +100,7 @@ class Proxy:
             self.resume_accept()
         elif isinstance(s, DnsQuery):
             self.on_dns_timeout(s)
-        elif s.state in (GREETING, REQUEST, CLOSING):
+        elif s.state in (GREETING, AUTH, REQUEST, CLOSING):
             self.close(s)
         elif s.state == CONNECTING:
             s.last_rep = socks5.REP_HOST
@@ -169,7 +170,7 @@ class Proxy:
     @staticmethod
     def client_events(s):
         ev = 0
-        if s.state in (GREETING, REQUEST):
+        if s.state in (GREETING, AUTH, REQUEST):
             ev |= EV_R
         elif s.state in (RESOLVING, CONNECTING) and not s.c_eof and len(s.c2r) < config.BUF_SIZE:
             ev |= EV_R
@@ -251,7 +252,7 @@ class Proxy:
 
     def on_client(self, s, mask):
         if mask & EV_R:
-            if s.state in (GREETING, REQUEST):
+            if s.state in (GREETING, AUTH, REQUEST):
                 self.read_handshake(s)
             elif s.state in (RESOLVING, CONNECTING, RELAY):
 
@@ -292,10 +293,24 @@ class Proxy:
                 res = socks5.parse_greeting(hs)
                 if res is None:
                     return
-                used, no_auth_ok = res
+                used, methods = res
                 del hs[:used]
-                s.r2c.extend(socks5.greeting_reply(no_auth_ok))
-                if not no_auth_ok:
+                method = socks5.select_method(methods, self.credentials is not None)
+                s.r2c.extend(socks5.greeting_reply(method))
+                if method == socks5.METHOD_NONE_ACCEPTABLE:
+                    s.state = CLOSING
+                    self.timers.set(s, config.CLOSING_TIMEOUT)
+                    return
+                s.state = AUTH if method == socks5.METHOD_USERPASS else REQUEST
+            if s.state == AUTH:
+                res = socks5.parse_auth_request(hs)
+                if res is None:
+                    return
+                used, user, password = res
+                del hs[:used]
+                ok = self.credentials.check(user, password)
+                s.r2c.extend(socks5.auth_reply(ok))
+                if not ok:  
                     s.state = CLOSING
                     self.timers.set(s, config.CLOSING_TIMEOUT)
                     return

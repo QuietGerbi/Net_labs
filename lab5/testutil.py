@@ -42,6 +42,7 @@ def recv_exact(sock, n):
 
 
 class FakeDns:
+
     def __init__(self, mode="answer", ip="127.0.0.1"):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -138,8 +139,9 @@ class EchoServer:
 
 
 class ProxyThread:
-    def __init__(self, resolver):
-        self.proxy = Proxy(0, resolver)
+
+    def __init__(self, resolver, credentials=None):
+        self.proxy = Proxy(0, resolver, credentials)
         self.port = self.proxy.lsock.getsockname()[1]
         threading.Thread(target=self.proxy.run, daemon=True).start()
 

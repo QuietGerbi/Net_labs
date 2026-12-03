@@ -3,7 +3,9 @@ import struct
 
 VER = 5
 METHOD_NO_AUTH = 0x00
+METHOD_USERPASS = 0x02
 METHOD_NONE_ACCEPTABLE = 0xFF
+AUTH_VER = 0x01  
 CMD_CONNECT = 0x01
 ATYP_IPV4 = 0x01
 ATYP_DOMAIN = 0x03
@@ -33,7 +35,7 @@ def parse_greeting(buf):
     n = buf[1]
     if len(buf) < 2 + n:
         return None
-    return 2 + n, METHOD_NO_AUTH in bytes(buf[2:2 + n])
+    return 2 + n, bytes(buf[2:2 + n])
 
 
 def parse_request(buf):
@@ -64,8 +66,32 @@ def parse_request(buf):
     return need, atyp, host, port
 
 
-def greeting_reply(no_auth_ok):
-    return bytes([VER, METHOD_NO_AUTH if no_auth_ok else METHOD_NONE_ACCEPTABLE])
+def select_method(methods, require_auth):
+    wanted = METHOD_USERPASS if require_auth else METHOD_NO_AUTH
+    return wanted if wanted in methods else METHOD_NONE_ACCEPTABLE
+
+
+def greeting_reply(method):
+    return bytes([VER, method])
+
+
+def parse_auth_request(buf):
+    if len(buf) < 2:
+        return None
+    if buf[0] != AUTH_VER:
+        raise ProtocolError()
+    ulen = buf[1]
+    if len(buf) < 3 + ulen:  
+        return None
+    plen = buf[2 + ulen]
+    need = 3 + ulen + plen
+    if len(buf) < need:
+        return None
+    return need, bytes(buf[2:2 + ulen]), bytes(buf[3 + ulen:need])
+
+
+def auth_reply(ok):
+    return bytes([AUTH_VER, 0x00 if ok else 0x01])
 
 
 def build_reply(rep, ip="0.0.0.0", port=0):
