@@ -99,6 +99,10 @@ class Session(MasterMixin, ClientMixin):
         else:
             self._c_request_status(playing)
 
+    def magnet(self) -> None:
+        if self.phase == Phase.ACTIVE and self.is_master:
+            self.activate_magnet()
+
     def leave(self) -> None:
         if self.phase in (Phase.LEAVING, Phase.CLOSED):
             return

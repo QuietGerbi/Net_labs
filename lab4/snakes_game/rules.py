@@ -69,7 +69,7 @@ def replenish_food(world: World, rng: random.Random) -> None:
 
 
 
-def step(world: World, directions: Dict[int, int]) -> List[int]:
+def step(world: World, directions: Dict[int, int], grow: Optional[Set[int]] = None) -> List[int]:
     w, h = world.config.width, world.config.height
     foods = set(world.foods)
     eaten: Set[Cell] = set()
@@ -90,6 +90,8 @@ def step(world: World, directions: Dict[int, int]) -> List[int]:
                 add_score(owner, 1)
             if length_before >= C.MAX_SNAKE_LEN:
                 s.cells.pop()
+        elif grow and s.player_id in grow and length_before < C.MAX_SNAKE_LEN:
+            pass
         else:
             s.cells.pop()
 

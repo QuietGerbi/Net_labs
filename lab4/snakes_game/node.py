@@ -43,6 +43,7 @@ class View:
     my_id: Optional[int]
     is_master: bool
     status_pending: bool
+    magnet: Optional[bool]
     notice: Optional[Tuple[int, str]]
     error: Optional[Tuple[int, str]]
 
@@ -201,6 +202,10 @@ class Node:
         if self.session is not None:
             self.session.steer(direction)
 
+    def _cmd_magnet(self) -> None:
+        if self.session is not None:
+            self.session.magnet()
+
     def _cmd_leave(self) -> None:
         if self.session is not None:
             self.session.leave()
@@ -284,6 +289,7 @@ class Node:
             my_id=s.my_id if s is not None else None,
             is_master=bool(s and s.is_master),
             status_pending=bool(s and not s.is_master and s.status_pending),
+            magnet=s.magnet_status(now) if s is not None else None,
             notice=self._notice,
             error=self._error,
         )
@@ -291,8 +297,10 @@ class Node:
     def _publish(self, now: float) -> None:
         s = self.session
         games = self._games(now) if s is None or s.wants_discovery else ()
+        mg = s.magnet_status(now) if s is not None else None
+        mg_key = mg
         key = (None if s is None else (s.version, s.phase), games, self._server_state(now),
-               self._notice, self._error)
+               self._notice, self._error, mg_key)
         if key == self._view_key:
             return
         self._view_key = key

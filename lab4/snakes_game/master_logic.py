@@ -21,6 +21,9 @@ class MasterMixin:
         self.leave_stage: Optional[str] = None
         self.leave_seq: Optional[int] = None
         self.leave_deadline = 0.0
+        self.magnet_on = False
+        self.magnet_next_pull = 0.0
+        self.magnet_growth = 0
 
     def start_as_master(self, config: Config, invite_server: bool = False) -> None:
         from .session import Phase
@@ -62,6 +65,11 @@ class MasterMixin:
                 self._drop_player(p)
             self._commit()
 
+        if self.magnet_on and now >= self.magnet_next_pull:
+            self.magnet_next_pull = now + C.MAGNET_PULL_INTERVAL
+            if self._magnet_pull():
+                self._commit()
+
         if now >= self.next_tick:
             delay = w.config.state_delay_ms / 1000.0
             self.next_tick += delay
@@ -81,8 +89,87 @@ class MasterMixin:
     def _m_step(self) -> None:
         dirs = dict(self.pending_dirs)
         self.pending_dirs.clear()
-        rules.step(self.world, dirs)
+        grow = None
+        if self.magnet_growth > 0 and self.world.snake_of(self.my_id) is not None:
+            grow = {self.my_id}
+            self.magnet_growth -= 1
+        else:
+            self.magnet_growth = 0
+        rules.step(self.world, dirs, grow)
         self._commit()
+
+
+    def magnet_status(self, now: float):
+        if not self.is_master or self.world is None:
+            return None
+        return self.magnet_on
+
+    def activate_magnet(self) -> None:
+        if self.magnet_status(self.clock()) is None:
+            return
+        if self.magnet_on:
+            self.magnet_on = False
+        else:
+            me = self.world.player(self.my_id)
+            if me is None or me.status != pb.PLAYING or self.world.snake_of(self.my_id) is None:
+                self.notice("Магнит работает, только пока вы играете")
+                return
+            self.magnet_on = True
+            self.magnet_next_pull = self.clock()
+        self.version += 1
+
+    def _magnet_pull(self) -> bool:
+        w = self.world
+        snake = w.snake_of(self.my_id)
+        me = w.player(self.my_id)
+        if snake is None or me is None:
+            return False
+        W, H = w.config.width, w.config.height
+        hx, hy = snake.cells[0]
+        body = {c for s in w.snakes for c in s.cells}
+        foods = set(w.foods)
+
+        def delta(a: int, b: int, n: int) -> int:
+            d = (b - a) % n
+            return d - n if d > n // 2 else d
+
+        def sgn(v: int) -> int:
+            return (v > 0) - (v < 0)
+
+        order = sorted(w.foods, key=lambda f: abs(delta(f[0], hx, W)) + abs(delta(f[1], hy, H)))
+        result, moved, eaten = [], False, 0
+        for f in order:
+            dx, dy = delta(f[0], hx, W), delta(f[1], hy, H)
+            axes = [(sgn(dx), 0), (0, sgn(dy))]
+            if abs(dy) > abs(dx):
+                axes.reverse()
+            target = f
+            for sx, sy in axes:
+                if sx == 0 and sy == 0:
+                    continue
+                c = ((f[0] + sx) % W, (f[1] + sy) % H)
+                if c == (hx, hy):
+                    target = None
+                    break
+                if c in body or c in foods:
+                    continue
+                target = c
+                break
+            if target is None:
+                foods.discard(f)
+                eaten += 1
+                moved = True
+            else:
+                if target != f:
+                    foods.discard(f)
+                    foods.add(target)
+                    moved = True
+                result.append(target)
+        w.foods = result
+        if eaten:
+            rules.add_score(me, eaten)
+            self.magnet_growth += eaten
+        return moved
 
 
     def _commit(self, notify_master: bool = False) -> None:

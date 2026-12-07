@@ -11,7 +11,7 @@ from ..proto import snakes_pb2 as pb
 
 
 class GameFrame(ttk.Frame):
-    def __init__(self, master, on_toggle_play: Callable, on_leave: Callable) -> None:
+    def __init__(self, master, on_toggle_play: Callable, on_leave: Callable, on_magnet: Callable) -> None:
         super().__init__(master, padding=8)
         self._world: Optional[World] = None
         self._my_id: Optional[int] = None
@@ -40,6 +40,8 @@ class GameFrame(ttk.Frame):
         self.btn_play = ttk.Button(side, command=on_toggle_play)
         self.btn_play.pack(fill="x", pady=(4, 4))
         ttk.Button(side, text="Выйти из игры", command=on_leave).pack(fill="x")
+        self.btn_magnet = ttk.Button(side, command=on_magnet)
+        self._magnet_shown = False
         ttk.Label(side, foreground=theme.HINT, justify="left", wraplength=290, text=(
             "Управление: W A S D или стрелки.\n"
             "«Смотреть» убирает змейку, но оставляет вас в игре; "
@@ -69,7 +71,21 @@ class GameFrame(ttk.Frame):
             playing = me is not None and me.status == pb.PLAYING
             self.btn_play.config(text="Смотреть (прекратить играть)" if playing else "Играть (вернуться к игре)")
             self.btn_play.state(["disabled"] if view.status_pending else ["!disabled"])
+        self._update_magnet(view)
         self._draw()
+
+    def _update_magnet(self, view: View) -> None:
+        m = view.magnet if view.is_master and view.phase == "game" else None
+        if m is None:
+            if self._magnet_shown:
+                self.btn_magnet.pack_forget()
+                self._magnet_shown = False
+            return
+        if not self._magnet_shown:
+            self.btn_magnet.pack(fill="x", pady=(10, 0))
+            self._magnet_shown = True
+        self.btn_magnet.state(["!disabled"])
+        self.btn_magnet.config(text="Магнит: ВКЛ — тянет (M — выключить)" if m else "Магнит: выкл (M — включить)")
 
     def is_playing(self) -> bool:
         me = self._world.player(self._my_id) if self._world else None

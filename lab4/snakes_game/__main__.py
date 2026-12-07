@@ -14,6 +14,7 @@ def parse_args(argv=None):
                    metavar="HOST[:PORT]", help="сервер курса (по умолчанию %(default)s)")
     p.add_argument("--no-server", action="store_true", help="не опрашивать сервер курса (только LAN)")
     p.add_argument("--name", default="Player", help="имя игрока по умолчанию")
+    p.add_argument("--tui", action="store_true", help="текстовый интерфейс (curses) вместо tkinter")
     p.add_argument("--debug", action="store_true", help="подробный лог в stderr")
     return p.parse_args(argv)
 
@@ -28,12 +29,17 @@ def main(argv=None) -> int:
     except (ValueError, OSError) as e:
         print(f"Не удалось запустить: {e}", file=sys.stderr)
         return 1
-    try:
-        from .ui.app import App
-    except ImportError as e:
-        print("Не найден tkinter (в Linux: sudo apt install python3-tk).", e, file=sys.stderr)
-        return 1
-    App(node, args.name).run()
+    if not args.tui:
+        try:
+            from .ui.app import App
+        except ImportError as e:
+            print("Не найден tkinter — запускаю текстовый интерфейс (--tui).", e, file=sys.stderr)
+            args.tui = True
+    if args.tui:
+        from .ui import tui
+        tui.run(node, args.name)
+    else:
+        App(node, args.name).run()
     return 0
 
 
