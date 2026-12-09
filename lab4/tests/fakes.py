@@ -1,7 +1,7 @@
 import random
 from collections import deque
 
-from snakes_game.session import Session, SessionContext
+from lab4.snakes_game.session import Session, SessionContext
 
 
 class FakeClock:

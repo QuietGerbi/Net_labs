@@ -1,10 +1,11 @@
 import random
 import unittest
 
-from snakes_game import codec, rules
-from snakes_game.messages import envelope
-from snakes_game.model import Config, Player, Snake, World
-from snakes_game.proto import snakes_pb2 as pb
+from lab4.snakes_game import codec
+from lab4.snakes_game import rules
+from lab4.snakes_game.messages import envelope
+from lab4.snakes_game.model import Config, Player, Snake, World
+from lab4.snakes_game.proto import snakes_pb2 as pb
 
 
 def world(w=10, h=10, food=0):

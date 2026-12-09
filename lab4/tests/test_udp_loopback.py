@@ -1,10 +1,10 @@
 import time
 import unittest
 
-from snakes_game.model import Config
-from snakes_game.node import Node
-from snakes_game.proto import snakes_pb2 as pb
-from snakes_game.runner import NetworkRunner
+from lab4.snakes_game.model import Config
+from lab4.snakes_game.node import Node
+from lab4.snakes_game.proto import snakes_pb2 as pb
+from lab4.snakes_game.runner import NetworkRunner
 
 
 def wait_for(cond, timeout=6.0):

@@ -1,10 +1,10 @@
 import unittest
 
-from snakes_game import constants as C
-from snakes_game.messages import ProtocolError, envelope, parse_message
-from snakes_game.proto import snakes_pb2 as pb
-from snakes_game.reliable import DedupTable, Outbox
-from tests.fakes import FakeClock
+from lab4.snakes_game import constants as C
+from lab4.snakes_game.messages import ProtocolError, envelope, parse_message
+from lab4.snakes_game.proto import snakes_pb2 as pb
+from lab4.snakes_game.reliable import DedupTable, Outbox
+from lab4.tests.fakes import FakeClock
 
 
 class Sock:

@@ -1,9 +1,9 @@
 import unittest
 
-from snakes_game import codec
-from snakes_game.model import Config
-from snakes_game.proto import snakes_pb2 as pb
-from tests.fakes import FakeNet
+from lab4.snakes_game import codec
+from lab4.snakes_game.model import Config
+from lab4.snakes_game.proto import snakes_pb2 as pb
+from lab4.tests.fakes import FakeNet
 
 CFG = Config(30, 30, 5, 1000)
 

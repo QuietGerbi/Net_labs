@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 from . import constants as C
+from .assist import choose_direction
 from .client_logic import ClientMixin
 from .master_logic import MasterMixin
 from .messages import ProtocolError, parse_message
 from .model import Config, Endpoint, World
 from .proto import snakes_pb2 as pb
 from .reliable import DedupTable, Outbox
+from .rules import is_reverse
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +51,9 @@ class Session(MasterMixin, ClientMixin):
         self.config: Optional[Config] = None
         self.world: Optional[World] = None
         self.my_id: Optional[int] = None
+        self.assist_mode: Optional[str] = None
+        self._steer_head = None
+        self._steer_direction = None
         self.error: Optional[str] = None
         self.version = 0
         self.notices: List[Tuple[int, str]] = []
@@ -84,12 +89,44 @@ class Session(MasterMixin, ClientMixin):
         self.version += 1
 
     def steer(self, direction: int) -> None:
-        if self.phase != Phase.ACTIVE:
+        if self.phase != Phase.ACTIVE or self.world is None:
             return
+        snake = self.world.snake_of(self.my_id)
+        cfg = self.world.config
+        if snake is None or is_reverse(snake, direction, cfg.width, cfg.height):
+            return
+        if self.assist_mode:
+            direction = choose_direction(self.world, snake, direction, self.assist_mode)
+        self._send_direction(snake, direction)
+
+    def _send_direction(self, snake, direction: int) -> None:
+        self._steer_head, self._steer_direction = snake.head, direction
         if self.is_master:
             self._m_local_steer(direction)
         else:
             self._c_steer(direction)
+
+    def toggle_assist(self, mode: str) -> None:
+        if (mode not in ("dodge", "ambush") or self.assist_mode not in (None, mode)
+                or self.phase != Phase.ACTIVE or not self.world or not self.world.snake_of(self.my_id)):
+            return
+        self.assist_mode = None if self.assist_mode == mode else mode
+        self.version += 1
+        self._apply_assist()
+
+    def _apply_assist(self) -> None:
+        snake = self.world.snake_of(self.my_id)
+        if not snake:
+            self.assist_mode = self._steer_head = self._steer_direction = None
+            return
+        if snake.head != self._steer_head:
+            self._steer_head = self._steer_direction = None
+        if not self.assist_mode:
+            return
+        course = self._steer_direction or snake.direction
+        direction = choose_direction(self.world, snake, course, self.assist_mode)
+        if direction != course:
+            self._send_direction(snake, direction)
 
     def request_status(self, playing: bool) -> None:
         if self.phase != Phase.ACTIVE:

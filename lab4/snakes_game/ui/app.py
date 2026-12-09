@@ -36,7 +36,7 @@ class App:
 
         self.lobby = LobbyFrame(self.root, default_name, self._join, self._open_create)
         self.game = GameFrame(self.root, self._toggle_play, lambda: self.runner.send("leave"),
-                              lambda: self.runner.send("magnet"))
+                              lambda: self.runner.send("magnet"), lambda mode: self.runner.send("assist", mode))
         self.message = tk.Label(self.root, anchor="w", bg=theme.BG, fg=theme.MUTED, padx=10, pady=4)
         self.message.pack(side="bottom", fill="x")
         self._shown = None
@@ -70,6 +70,9 @@ class App:
 
     def _on_key(self, event) -> None:
         if self._shown is not self.game or isinstance(event.widget, (tk.Entry, ttk.Entry)):
+            return
+        if event.char in ("1", "2"):
+            self.runner.send("assist", "dodge" if event.char == "1" else "ambush")
             return
         if (event.char or "").lower() in ("m", "ь") or event.keysym.lower() == "m":
             self.runner.send("magnet")

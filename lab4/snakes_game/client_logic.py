@@ -93,6 +93,7 @@ class ClientMixin:
         self.status_pending = False
         self.failover_done = False
         self.version += 1
+        self._apply_assist()
 
 
     def _c_tick(self, now: float) -> None:
@@ -361,6 +362,7 @@ class ClientMixin:
         self.phase = Phase.ACTIVE
         self.status_pending = False
         self.pending_dirs.clear()
+        self._steer_head = self._steer_direction = None
         self.next_tick = now + w.config.state_delay_ms / 1000.0
         for p in w.players:
             if p.id != self.my_id and p.endpoint:

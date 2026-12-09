@@ -1,10 +1,10 @@
 import unittest
 
-from snakes_game import constants as C
-from snakes_game.model import Config
-from snakes_game.proto import snakes_pb2 as pb
-from snakes_game.session import Phase
-from tests.fakes import FakeNet
+from lab4.snakes_game import constants as C
+from lab4.snakes_game.model import Config
+from lab4.snakes_game.proto import snakes_pb2 as pb
+from lab4.snakes_game.session import Phase
+from lab4.tests.fakes import FakeNet
 
 CFG = Config(20, 20, 2, 200)
 
@@ -169,8 +169,8 @@ class SessionTests(unittest.TestCase):
         net.run(0.5)
         order = c.world.state_order
 
-        from snakes_game import codec
-        from snakes_game.messages import envelope
+        from lab4.snakes_game import codec
+        from lab4.snakes_game.messages import envelope
         e = envelope("other", m.my_id, c.my_id)
         e.msg_seq = 10 ** 6
         e.state.state.CopyFrom(codec.world_to_state(m.world, m.my_id))

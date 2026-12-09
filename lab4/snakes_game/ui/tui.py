@@ -188,6 +188,8 @@ class Tui:
             key = key.lower()
         if key in KEYS:
             self.runner.send("steer", KEYS[key])
+        elif key in ("1", "2"):
+            self.runner.send("assist", "dodge" if key == "1" else "ambush")
         elif key in ("m", "ь"):
             self.runner.send("magnet")
         elif key == "t":
@@ -241,7 +243,11 @@ class Tui:
             if view.is_master and view.magnet:
                 text = "Магнит: ВКЛ — тянет (M — выключить)" if view.magnet else "Магнит: выкл (M — включить)"
                 self._put(12, px, text, curses.A_BOLD)
-        self._footer("WASD/стрелки · t смотреть/играть · l выйти из игры" + (" · m магнит" if view.is_master else ""))
+        controls = "WASD/стрелки · t смотреть/играть · l выйти"
+        if me and me.status == pb.PLAYING:
+            assist_hint = {"dodge": "1 выкл. автоуклон", "ambush": "2 выкл. засаду"}
+            controls = assist_hint.get(view.assist_mode, "1 автоуклон · 2 засада") + " · " + controls
+        self._footer(controls + (" · m магнит" if view.is_master else ""))
         s.refresh()
 
 

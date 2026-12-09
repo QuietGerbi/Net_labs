@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from . import codec, rules
+from . import rules
 from . import constants as C
+from . import codec
 from .messages import clip_error_text, envelope
 from .model import Config, Endpoint, Player, World, validate_player_name
 from .proto import snakes_pb2 as pb
@@ -87,6 +88,7 @@ class MasterMixin:
         self.out.retransmit()
 
     def _m_step(self) -> None:
+        self._apply_assist()
         dirs = dict(self.pending_dirs)
         self.pending_dirs.clear()
         grow = None
@@ -174,6 +176,8 @@ class MasterMixin:
 
     def _commit(self, notify_master: bool = False) -> None:
         w = self.world
+        if w.snake_of(self.my_id) is None:
+            self._apply_assist()
         rules.replenish_food(w, self.rng)
         if w.state_order >= C.INT32_MAX:
             from .messages import ProtocolError

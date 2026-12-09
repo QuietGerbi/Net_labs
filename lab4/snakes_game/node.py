@@ -44,6 +44,7 @@ class View:
     is_master: bool
     status_pending: bool
     magnet: Optional[bool]
+    assist_mode: Optional[str]
     notice: Optional[Tuple[int, str]]
     error: Optional[Tuple[int, str]]
 
@@ -206,6 +207,10 @@ class Node:
         if self.session is not None:
             self.session.magnet()
 
+    def _cmd_assist(self, mode: str) -> None:
+        if self.session is not None:
+            self.session.toggle_assist(mode)
+
     def _cmd_leave(self) -> None:
         if self.session is not None:
             self.session.leave()
@@ -290,6 +295,7 @@ class Node:
             is_master=bool(s and s.is_master),
             status_pending=bool(s and not s.is_master and s.status_pending),
             magnet=s.magnet_status(now) if s is not None else None,
+            assist_mode=s.assist_mode if s else None,
             notice=self._notice,
             error=self._error,
         )
