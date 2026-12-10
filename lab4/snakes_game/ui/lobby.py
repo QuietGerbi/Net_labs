@@ -20,6 +20,8 @@ class LobbyFrame(ttk.Frame):
         super().__init__(master, padding=12)
         self._on_join, self._on_create = on_join, on_create
         self._rows = ()
+        self._sort_key = "food"
+        self._sort_desc = True
 
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -33,10 +35,11 @@ class LobbyFrame(ttk.Frame):
                   font=("TkDefaultFont", 11, "bold")).pack(anchor="w", pady=(12, 4))
         self.tree = ttk.Treeview(self, columns=[c[0] for c in COLUMNS], show="headings", height=12)
         for key, title, width in COLUMNS:
-            self.tree.heading(key, text=title)
+            self.tree.heading(key, text=title, command=lambda k=key: self._sort_by(k))
             self.tree.column(key, width=width, anchor="w")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self._join(pb.PLAYING))
+        self._update_headings()
 
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(10, 0))
@@ -67,6 +70,54 @@ class LobbyFrame(ttk.Frame):
         if row is not None:
             self._on_join(row, status)
 
+    _TEXT_KEYS = ("name", "host", "src")
+
+    def _sort_value(self, r: GameRow, key: str):
+        if key == "name":
+            return r.name
+        if key == "host":
+            return f"{r.endpoint[0]}:{r.endpoint[1]}"
+        if key == "players":
+            return r.players
+        if key == "field":
+            return r.width * r.height
+        if key == "food":
+            return r.food_static
+        if key == "delay":
+            return r.state_delay_ms
+        if key == "join":
+            return 1 if r.can_join else 0
+        return ", ".join(r.sources)
+
+    def _ordered_rows(self):
+        rows = sorted(self._rows, key=lambda r: (r.name, r.endpoint))
+        rows.sort(key=lambda r: self._sort_value(r, self._sort_key), reverse=self._sort_desc)
+        return rows
+
+    def _update_headings(self) -> None:
+        arrow = " ▼" if self._sort_desc else " ▲"
+        for key, title, _ in COLUMNS:
+            self.tree.heading(key, text=title + (arrow if key == self._sort_key else ""))
+
+    def _sort_by(self, key: str) -> None:
+        if key == self._sort_key:
+            self._sort_desc = not self._sort_desc
+        else:
+            self._sort_key = key
+            self._sort_desc = key not in self._TEXT_KEYS
+        self._update_headings()
+        self._render()
+
+    def _render(self) -> None:
+        selected = self.tree.selection()
+        self.tree.delete(*self.tree.get_children())
+        for r in self._ordered_rows():
+            self.tree.insert("", "end", iid=self._iid(r), values=(
+                r.name, f"{r.endpoint[0]}:{r.endpoint[1]}", f"{r.players}/6", f"{r.width}×{r.height}",
+                r.food_static, r.state_delay_ms, "есть" if r.can_join else "нет", ", ".join(r.sources)))
+        if selected and self.tree.exists(selected[0]):
+            self.tree.selection_set(selected[0])
+
     def update_view(self, view: View) -> None:
         text, color = theme.SERVER_TEXT[view.server_state]
         self.server_label.config(text=text, fg=color, bg=self.winfo_toplevel().cget("bg"))
@@ -76,12 +127,5 @@ class LobbyFrame(ttk.Frame):
         self.status.config(text="Подключение к игре…" if connecting else "")
         if view.games == self._rows:
             return
-        selected = self.tree.selection()
         self._rows = view.games
-        self.tree.delete(*self.tree.get_children())
-        for r in view.games:
-            self.tree.insert("", "end", iid=self._iid(r), values=(
-                r.name, f"{r.endpoint[0]}:{r.endpoint[1]}", f"{r.players}/6", f"{r.width}×{r.height}",
-                r.food_static, r.state_delay_ms, "есть" if r.can_join else "нет", ", ".join(r.sources)))
-        if selected and self.tree.exists(selected[0]):
-            self.tree.selection_set(selected[0])
+        self._render()

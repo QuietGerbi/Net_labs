@@ -56,7 +56,7 @@ class GameCatalog:
 
     def entries(self, now: float) -> List[GameEntry]:
         return sorted((e for e in self._entries.values() if e.sources(now)),
-                      key=lambda e: (e.name, e.endpoint))
+                      key=lambda e: (-e.config.food_static, e.name, e.endpoint))
 
     def find(self, name: str, ep: Endpoint) -> Optional[GameEntry]:
         return self._entries.get((name, ep))
